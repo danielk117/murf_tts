@@ -1,5 +1,5 @@
 {
-  "name": "Murf AI TTS",
-  "homeassistant": "2025.7.0",
+  "name": "Murf AI",
+  "homeassistant": "2026.2.0",
   "render_readme": true
 }

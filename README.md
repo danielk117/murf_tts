@@ -1,83 +1,98 @@
-# Murf AI TTS for Home Assistant
+# Murf AI for Home Assistant
 
-Text-to-speech for Home Assistant using the official [Murf AI API](https://murf.ai/api) and the official `murf` Python SDK.
+Text-to-speech and speech-to-text for Home Assistant with the official [Murf AI API](https://murf.ai/api) and the official `murf` Python SDK.
 
-Each Murf voice you add becomes its own `tts.*` entity that can be used in `tts.speak`, automations, scripts and Assist voice pipelines.
+One Murf account is one integration entry. It provides:
+
+| Entity | Model | Use |
+|---|---|---|
+| `tts.murf_ai_falcon_2_1` | Falcon 2.1 | Streaming TTS with very low latency, best for Assist |
+| `tts.murf_ai_gen3` | Gen3 | Most natural sound and most styles, audio arrives in one piece |
+| `stt.murf_ai_finch` | Finch | Streaming speech-to-text for Assist |
+
+Each TTS entity offers **all voices** of its model. In a voice assistant you pick the engine, the language and then the voice; there is nothing to set up per voice.
 
 ## Features
 
-- Official Murf API with your own API key (no scraping of the Murf website)
-- Voice catalogue loaded from Murf: pick language, model and voice from dropdowns
-- Several voices per account (each with its own style, speed, pitch and format)
-- Falcon (low latency) and Gen2 (highest quality) models
-- Streaming playback (Home Assistant 2025.7+): audio starts while Murf is still generating
-- Multi-language voices: every language a voice speaks is offered to Home Assistant
-- Per-call overrides for voice, style, speed and pitch
-- Region selection for synthesis (e.g. EU Central)
-- Reauthentication when the key is revoked, clear error messages, English and German UI
+- Voice catalogue loaded from Murf; every language a voice speaks is offered (Murf's `en-UK` is exposed as `en-GB`)
+- Voice per language in Assist, per call with `voice`, or a default voice per model
+- Automatic voice choice: exact region first (`en-US` gets an American voice), then the same language, preferring the default voice's gender
+- Per-call `style`, `rate`, `pitch` and (Falcon) `volume`
+- Finch speech-to-text over Murf's streaming WebSocket, with keywords and background voice removal
+- Region selection for Falcon synthesis
+- Reauthentication when the key is revoked, English and German UI
 
 ## Requirements
 
-- Home Assistant 2025.7 or newer
-- A Murf API key from the [Murf API dashboard](https://murf.ai/api/dashboard) (Free trail: No credit card required and $10 free, every month)
+- Home Assistant 2026.2 or newer
+- A Murf API key from the [Murf API dashboard](https://murf.ai/api/dashboard). The API is billed separately from Murf Studio (Free trail: No credit card required and $10 free, every month).
 
 ## Installation
 
-### HACS
+**HACS:** HACS → three-dot menu → *Custom repositories* → add this repository as *Integration* → install **Murf AI** → restart.
 
-1. HACS → three-dot menu → *Custom repositories*
-2. Add this repository's URL, category *Integration*
-3. Install **Murf AI TTS** and restart Home Assistant
-
-### Manual
-
-Copy `custom_components/murf_tts` into `<config>/custom_components/` and restart Home Assistant.
+**Manual:** copy `custom_components/murf_tts` to `<config>/custom_components/` and restart.
 
 ## Setup
 
-1. *Settings → Devices & services → Add integration → Murf AI TTS*
-2. Enter the API key and choose the region
-3. On the integration entry, choose **Add voice**:
-   1. Language and model
-   2. Voice (only voices that speak the language are listed)
-   3. Name, style, speed, pitch, audio format
+1. *Settings → Devices & services → Add integration → Murf AI*
+2. Enter the API key and the region for Falcon
+3. Optional: *Configure* on the entry for default voices, speed, pitch, volume, audio format and speech-to-text
 
-Voices can be changed later with **Change voice** on the voice entry. API key and region can be changed with *Reconfigure* on the integration entry.
+### Assist
+
+*Settings → Voice assistants → your assistant*:
+
+- **Speech-to-text:** Murf AI Finch
+- **Text-to-speech:** Murf AI Falcon 2.1, then choose language and voice
 
 ## Usage
 
 ```yaml
 action: tts.speak
 target:
-  entity_id: tts.matthias_de_de
+  entity_id: tts.murf_ai_falcon_2_1
 data:
   media_player_entity_id: media_player.kitchen
   message: "Die Waschmaschine ist fertig."
-```
-
-Per-call overrides:
-
-```yaml
-action: tts.speak
-target:
-  entity_id: tts.matthias_de_de
-data:
-  media_player_entity_id: media_player.kitchen
-  message: "Achtung, die Haustür ist offen!"
+  language: de-DE
   options:
-    style: Promo      # must be a style of the voice in that language
-    rate: 10          # -50 .. 50
-    pitch: -5         # -50 .. 50
-    voice: de-DE-lia  # another voice of the same model
+    voice: de-DE-matthias   # optional, otherwise the default voice
+    rate: 5                 # -50 .. 50
+    pitch: -3               # -50 .. 50
+    volume: 10              # -50 .. 50, Falcon only
 ```
 
-`language` can be set to any language the voice speaks (for example `en-GB` for a voice that also speaks English). Murf's `en-UK` locale is exposed as the standard tag `en-GB`.
+Styles depend on voice and model. Gen3 voices have many (`Promo`, `Calm`, `Narration` …), Falcon 2.1 voices mostly `Conversational`. An unknown style is rejected with a list of the available ones.
 
-## Notes
+## Speech-to-text
 
-- **Region:** the voice catalogue is only served from `api.murf.ai`; the region setting applies to speech synthesis. Murf limits concurrent requests per region (see the Murf docs), which can matter if several speakers announce at the same time.
-- **Caching:** Home Assistant caches generated audio by default (`cache: true`), so repeated messages do not use Murf characters again.
-- **Privacy:** the text you send is processed by Murf. Do not send personal data you would not want to leave your network.
+| Option | Servers | Languages |
+|---|---|---|
+| Finch Global (default) | US East | English, German, Spanish, French, Italian, Portuguese, Dutch |
+| Finch Indic | India | Indian English, Hindi and 10 more Indian languages |
+| Off | | No STT entity |
+
+Home Assistant sends 16 kHz 16-bit mono audio, which Finch takes as is. The session uses Murf's manual commit mode, so pauses inside a command do not cut it off; it ends when Home Assistant stops recording.
+
+## Privacy and costs
+
+- Text you synthesize and speech you transcribe is processed by Murf. Finch runs on servers in the US or India, independent of the Falcon region.
+- Do not send personal data you would not want to leave your network.
+- Finch costs USD 0.12 per hour of audio (per second). Home Assistant caches TTS audio by default, so repeated messages are not charged again.
+
+## Upgrading from 1.x
+
+Version 1 created one entry per voice. On first start, 2.0 migrates automatically: the voice entries and their entities are removed, the first Falcon voice becomes the default voice, and its speed, pitch and format become the defaults. Update automations and Assist pipelines to the new entity ids above.
+
+## Development
+
+```bash
+pip install -r requirements_test.txt
+pytest
+```
+
+The tests replace the Murf SDK and the Finch WebSocket with fakes and run against a real Home Assistant core.
 
 ## License
 

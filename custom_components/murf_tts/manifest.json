@@ -1,14 +1,14 @@
 {
   "domain": "murf_tts",
-  "name": "Murf AI TTS",
-  "codeowners": ["@danielk117"],
+  "name": "Murf AI",
+  "codeowners": ["@your-github-user"],
   "config_flow": true,
-  "dependencies": ["tts"],
-  "documentation": "https://github.com/danielk117/murf_tts",
+  "dependencies": ["stt", "tts"],
+  "documentation": "https://github.com/your-github-user/murf_tts",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/danielk117/murf_tts/issues",
+  "issue_tracker": "https://github.com/your-github-user/murf_tts/issues",
   "loggers": ["murf"],
-  "requirements": ["murf==2.3.0"],
-  "version": "1.0.1"
+  "requirements": ["murf==2.4.2"],
+  "version": "2.0.0"
 }

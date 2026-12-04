@@ -1,2 +1,4 @@
 pytest-homeassistant-custom-component
-murf==2.3.0
+murf==2.4.2
+mutagen
+ha-ffmpeg

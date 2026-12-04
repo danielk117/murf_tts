@@ -3,14 +3,14 @@
     "step": {
       "user": {
         "title": "Murf AI verbinden",
-        "description": "Gib deinen Murf-API-Key ein. Du kannst ihn im [Murf-API-Dashboard]({api_key_url}) erstellen.",
+        "description": "Gib deinen Murf-API-Key ein. Du kannst ihn im [Murf-API-Dashboard]({api_key_url}) erstellen. Stimmen und Spracherkennung stellst du danach unter „Konfigurieren“ ein.",
         "data": {
           "api_key": "API-Key",
-          "region": "Region"
+          "region": "Region für Falcon-Stimmen"
         },
         "data_description": {
           "api_key": "Key aus dem Murf-API-Dashboard (nicht dein Login-Passwort).",
-          "region": "Wo die Sprache erzeugt wird. „Global“ nutzt den nächstgelegenen Server; eine feste Region hält die Daten in dieser Region."
+          "region": "Wo Falcon-Sprache erzeugt wird. „Global“ nutzt den nächstgelegenen Server. Stimmenliste und Gen3 laufen immer über api.murf.ai, die Spracherkennung in den USA (Finch Global) bzw. Indien (Finch Indic)."
         }
       },
       "reauth_confirm": {
@@ -25,7 +25,10 @@
         "description": "API-Key oder Region ändern. Keys verwaltest du im [Murf-API-Dashboard]({api_key_url}).",
         "data": {
           "api_key": "API-Key",
-          "region": "Region"
+          "region": "Region für Falcon-Stimmen"
+        },
+        "data_description": {
+          "region": "Wo Falcon-Sprache erzeugt wird. „Global“ nutzt den nächstgelegenen Server. Stimmenliste und Gen3 laufen immer über api.murf.ai, die Spracherkennung in den USA (Finch Global) bzw. Indien (Finch Indic)."
         }
       }
     },
@@ -40,59 +43,51 @@
       "reconfigure_successful": "Die Einstellungen wurden aktualisiert."
     }
   },
-  "config_subentries": {
-    "tts": {
-      "entry_type": "Stimme",
-      "initiate_flow": {
-        "user": "Stimme hinzufügen",
-        "reconfigure": "Stimme ändern"
-      },
-      "step": {
-        "language": {
-          "title": "Sprache und Modell",
-          "description": "Wähle die Sprache, die die Stimme sprechen soll, und das Murf-Modell.",
-          "data": {
-            "locale": "Sprache",
-            "model": "Modell"
-          },
-          "data_description": {
-            "model": "Falcon ist schnell und für Echtzeit gedacht. Gen2 klingt am natürlichsten, hat aber mehr Latenz."
-          }
+  "options": {
+    "step": {
+      "init": {
+        "title": "Murf-AI-Optionen",
+        "description": "Die Stimme wählst du pro Sprache im Sprachassistenten oder pro Aufruf. Die Standardstimmen unten gelten, wenn keine Stimme angegeben ist; „Automatisch“ nimmt eine Stimme, die die angefragte Sprache spricht.",
+        "data": {
+          "falcon_voice": "Standardstimme für Falcon 2.1",
+          "gen3_voice": "Standardstimme für Gen3",
+          "rate": "Tempo",
+          "pitch": "Tonhöhe",
+          "volume": "Lautstärke (nur Falcon)",
+          "audio_format": "Audioformat",
+          "stt_model": "Spracherkennungsmodell",
+          "stt_keywords": "Schlüsselwörter für die Spracherkennung",
+          "stt_bvc": "Hintergrundstimmen entfernen"
         },
-        "voice": {
-          "title": "Stimme",
-          "description": "Stimmen, die {language} sprechen.",
-          "data": {
-            "voice_id": "Stimme"
-          }
-        },
-        "settings": {
-          "title": "Stimmeinstellungen",
-          "description": "Einstellungen für {voice} in {language}. Stil, Tempo und Tonhöhe lassen sich auch pro Aufruf überschreiben.",
-          "data": {
-            "name": "Name",
-            "style": "Stil",
-            "rate": "Tempo",
-            "pitch": "Tonhöhe",
-            "audio_format": "Audioformat"
-          },
-          "data_description": {
-            "name": "Name der TTS-Entität in Home Assistant.",
-            "rate": "-50 (langsam) bis 50 (schnell), 0 ist das normale Tempo der Stimme.",
-            "pitch": "-50 (tief) bis 50 (hoch), 0 ist die normale Tonhöhe der Stimme.",
-            "audio_format": "MP3 funktioniert mit fast jedem Media-Player."
-          }
+        "data_description": {
+          "falcon_voice": "Falcon 2.1 streamt mit sehr geringer Latenz und ist die beste Wahl für Assist.",
+          "gen3_voice": "Gen3 klingt am natürlichsten und hat die meisten Stile, spielt aber erst ab, wenn das Audio komplett ist.",
+          "rate": "-50 (langsam) bis 50 (schnell), 0 ist das normale Tempo der Stimme.",
+          "pitch": "-50 (tief) bis 50 (hoch), 0 ist die normale Tonhöhe der Stimme.",
+          "volume": "-50 (leiser) bis 50 (lauter), 0 lässt die Lautstärke unverändert.",
+          "audio_format": "MP3 funktioniert mit fast jedem Media-Player.",
+          "stt_model": "Finch Global (Server in den USA): Englisch, Deutsch, Spanisch, Französisch, Italienisch, Portugiesisch, Niederländisch. Finch Indic (Server in Indien): indisches Englisch und 11 indische Sprachen.",
+          "stt_keywords": "Kommagetrennte Namen und Begriffe, die Finch zuverlässiger erkennen soll, z. B. Raum- oder Gerätenamen.",
+          "stt_bvc": "Filtert Stimmen im Hintergrund heraus (Fernseher, andere Personen). Murf berechnet dafür nichts extra."
         }
+      }
+    },
+    "abort": {
+      "entry_not_loaded": "Die Murf-Integration ist nicht geladen. Behebe zuerst das Problem mit dem Konto."
+    }
+  },
+  "entity": {
+    "tts": {
+      "falcon": {
+        "name": "Falcon 2.1"
       },
-      "error": {
-        "no_voices_for_language": "Das gewählte Modell hat keine Stimme für diese Sprache. Wähle ein anderes Modell oder eine andere Sprache.",
-        "invalid_voice": "Wähle eine Stimme aus der Liste."
-      },
-      "abort": {
-        "entry_not_loaded": "Die Murf-Integration ist nicht geladen. Behebe zuerst das Problem mit dem Konto und füge dann Stimmen hinzu.",
-        "cannot_connect": "Die Stimmenliste konnte nicht von Murf geladen werden.",
-        "no_voices": "Murf hat keine Stimmen geliefert.",
-        "reconfigure_successful": "Die Stimme wurde aktualisiert."
+      "gen3": {
+        "name": "Gen3"
+      }
+    },
+    "stt": {
+      "finch": {
+        "name": "Finch"
       }
     }
   },
@@ -113,18 +108,19 @@
         "me": "VAE"
       }
     },
-    "model": {
-      "options": {
-        "falcon": "Falcon (geringe Latenz)",
-        "gen2": "Gen2 (höchste Qualität)"
-      }
-    },
     "audio_format": {
       "options": {
         "mp3": "MP3",
         "ogg": "OGG",
         "wav": "WAV",
         "flac": "FLAC"
+      }
+    },
+    "stt_model": {
+      "options": {
+        "finch_global": "Finch Global (Englisch und europäische Sprachen)",
+        "finch_indic": "Finch Indic (indische Sprachen)",
+        "disabled": "Aus"
       }
     }
   },
@@ -136,13 +132,22 @@
       "message": "Murf ist nicht erreichbar: {error}"
     },
     "quota_exceeded": {
-      "message": "Das Murf-Konto hat keine Zeichen mehr übrig oder der Tarif erlaubt diese Anfrage nicht: {error}"
+      "message": "Das Murf-Konto hat kein Guthaben mehr oder der Tarif erlaubt diese Anfrage nicht: {error}"
     },
     "request_failed": {
       "message": "Murf hat die Anfrage abgelehnt: {error}"
     },
     "unsupported_language": {
+      "message": "Keine Murf-Stimme dieses Modells spricht {language}."
+    },
+    "voice_language": {
       "message": "Die Stimme {voice} spricht kein {language}."
+    },
+    "unknown_voice": {
+      "message": "Murf hat für dieses Modell keine Stimme {voice}."
+    },
+    "invalid_style": {
+      "message": "Die Stimme {voice} hat keinen Stil {style}. Verfügbar: {styles}."
     },
     "invalid_number": {
       "message": "Die Option {option} muss eine ganze Zahl zwischen {min} und {max} sein."
