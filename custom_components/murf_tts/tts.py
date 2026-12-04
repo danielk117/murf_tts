@@ -6,7 +6,7 @@ is chosen per language in the Assist pipeline or per call with ``voice``.
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 
 from homeassistant.components.tts import (
@@ -28,6 +28,7 @@ from .api import (
     MurfConnectionError,
     MurfError,
     MurfQuotaError,
+    MurfRateLimitError,
     MurfVoice,
 )
 from .const import (
@@ -266,7 +267,9 @@ class MurfTTSEntity(TextToSpeechEntity):
             return HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
             )
-        if isinstance(err, MurfQuotaError):
+        if isinstance(err, MurfRateLimitError):
+            key = "rate_limited"
+        elif isinstance(err, MurfQuotaError):
             key = "quota_exceeded"
         elif isinstance(err, MurfConnectionError):
             key = "cannot_connect"
@@ -288,7 +291,7 @@ class MurfFalconEntity(MurfTTSEntity):
 
     async def _async_open(
         self, message: str, language: str | None, options: dict[str, Any]
-    ) -> AsyncGenerator[bytes]:
+    ) -> AsyncIterator[bytes]:
         request = self._request(language, options)
         volume = self._int_option(options, ATTR_VOLUME, VOLUME_RANGE)
         try:
@@ -300,13 +303,16 @@ class MurfFalconEntity(MurfTTSEntity):
         except MurfError as err:
             raise self._to_ha_error(err) from err
 
-    async def _async_wrap(self, stream: AsyncGenerator[bytes]) -> AsyncGenerator[bytes]:
+    async def _async_wrap(self, stream: AsyncIterator[bytes]) -> AsyncGenerator[bytes]:
         """Translate errors raised while the audio is still streaming."""
         try:
             async for chunk in stream:
                 yield chunk
         except MurfError as err:
             raise self._to_ha_error(err) from err
+        finally:
+            if (aclose := getattr(stream, "aclose", None)) is not None:
+                await aclose()
 
     async def async_stream_tts_audio(
         self, request: TTSAudioRequest

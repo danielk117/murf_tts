@@ -112,10 +112,12 @@ class FakeTextToSpeech:
         )
         self.stream_calls: list[dict[str, Any]] = []
         self.stream_error: Exception | None = None
+        # Errors for the next calls, one per call, before stream_error applies.
+        self.stream_errors: list[Exception] = []
 
     def stream(self, **kwargs: Any) -> AsyncGenerator[bytes]:
         self.stream_calls.append(kwargs)
-        error = self.stream_error
+        error = self.stream_errors.pop(0) if self.stream_errors else self.stream_error
 
         async def _gen() -> AsyncGenerator[bytes]:
             if error is not None:

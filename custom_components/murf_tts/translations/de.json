@@ -131,6 +131,9 @@
     "cannot_connect": {
       "message": "Murf ist nicht erreichbar: {error}"
     },
+    "rate_limited": {
+      "message": "Murfs Limit für gleichzeitige Anfragen ist erreicht (Free und Pay-as-you-go: 2 pro Region, 5 in US-Ost). Versuche es gleich noch einmal oder wähle eine andere Region: {error}"
+    },
     "quota_exceeded": {
       "message": "Das Murf-Konto hat kein Guthaben mehr oder der Tarif erlaubt diese Anfrage nicht: {error}"
     },

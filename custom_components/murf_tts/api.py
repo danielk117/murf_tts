@@ -11,7 +11,7 @@ import asyncio
 import base64
 import contextlib
 import json
-from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,7 +22,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.httpx_client import get_async_client
 from murf import AsyncMurf
 from murf.core.api_error import ApiError
-from murf.region import MurfRegion
+from murf.environment import MurfEnvironment
+from murf.region import MurfRegion, region_environment_map
 
 from .const import (
     CATALOG_NAMES,
@@ -63,6 +64,15 @@ class MurfQuotaError(MurfError):
 
 class MurfConnectionError(MurfError):
     """Murf could not be reached, is overloaded or answered with a server error."""
+
+
+class MurfRateLimitError(MurfConnectionError):
+    """Murf's concurrency limit for the plan is reached (HTTP 429)."""
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        """Keep the server's Retry-After hint."""
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class MurfRequestError(MurfError):
@@ -131,6 +141,21 @@ def _error_message(body: Any) -> str:
     return str(body) if body else "unknown error"
 
 
+def _retry_after(headers: dict[str, str] | None) -> float | None:
+    """Seconds from a Retry-After header, if present and numeric."""
+    if not headers:
+        return None
+    lowered = {key.lower(): value for key, value in headers.items()}
+    try:
+        if "retry-after-ms" in lowered:
+            return float(lowered["retry-after-ms"]) / 1000
+        if "retry-after" in lowered:
+            return float(lowered["retry-after"])
+    except ValueError:
+        return None
+    return None
+
+
 def translate_error(err: Exception) -> MurfError:
     """Map SDK and transport exceptions to integration exceptions."""
     if isinstance(err, MurfError):
@@ -142,7 +167,9 @@ def translate_error(err: Exception) -> MurfError:
             return MurfAuthError(message)
         if status == 402:
             return MurfQuotaError(message)
-        if status in (408, 429) or status >= 500:
+        if status == 429:
+            return MurfRateLimitError(message, _retry_after(err.headers))
+        if status == 408 or status >= 500:
             return MurfConnectionError(f"HTTP {status}: {message}")
         return MurfRequestError(message)
     if isinstance(err, (httpx.HTTPError, aiohttp.ClientError, TimeoutError)):
@@ -182,10 +209,37 @@ def _parse_voice(raw: Any) -> MurfVoice | None:
 _WS_CLOSE_ERRORS: dict[int, type[MurfError]] = {
     4001: MurfAuthError,
     4002: MurfRequestError,
-    4004: MurfConnectionError,  # concurrency limit
+    4004: MurfRateLimitError,  # concurrency limit
     4005: MurfQuotaError,
     4008: MurfRequestError,  # no audio for too long
 }
+
+
+# Falcon 2.1 concurrency of the Free and Pay-as-you-go plans, per region.
+# A slot stays busy until the audio is finished (plus a short moment).
+FALCON_SLOTS = {"us-east": 5}
+FALCON_DEFAULT_SLOTS = 2
+FALCON_SLOT_TIMEOUT = 15
+FALCON_RETRIES = 3
+FALCON_MAX_RETRY_DELAY = 2.0
+
+
+def _falcon_client(
+    api_key: str, region: str, http_client: httpx.AsyncClient
+) -> AsyncMurf:
+    """SDK client whose streaming requests really go to the region.
+
+    The SDK sends ``text_to_speech.stream`` to ``global_router``, which is
+    global.api.murf.ai for every region, so the region would be ignored.
+    """
+    environment = region_environment_map[MurfRegion(region)]
+    fields = dict(vars(environment))
+    fields["global_router"] = environment.base
+    return AsyncMurf(
+        api_key=api_key,
+        environment=MurfEnvironment(**fields),
+        httpx_client=http_client,
+    )
 
 
 class MurfApi:
@@ -201,9 +255,19 @@ class MurfApi:
         self._api_key = api_key
         self._http = get_async_client(hass)
         self._catalog = AsyncMurf(api_key=api_key, httpx_client=self._http)
-        self._speech = AsyncMurf(
-            api_key=api_key, region=MurfRegion(region), httpx_client=self._http
+        # Falcon endpoints in order of use. "global" has no data residency
+        # requirement, so US East (more concurrent slots) is the fallback.
+        self._falcon_endpoints: list[tuple[str, AsyncMurf]] = [
+            (region, _falcon_client(api_key, region, self._http))
+        ]
+        if region == "global":
+            self._falcon_endpoints.append(
+                ("us-east", _falcon_client(api_key, "us-east", self._http))
+            )
+        self._falcon_slots = asyncio.Semaphore(
+            FALCON_SLOTS.get(region, FALCON_DEFAULT_SLOTS)
         )
+        self._falcon_active = 0
         self._voices: dict[str, dict[str, MurfVoice]] = {}
 
     # ---- voices -----------------------------------------------------
@@ -256,8 +320,8 @@ class MurfApi:
         rate: int | None = None,
         pitch: int | None = None,
         volume: int | None = None,
-    ) -> AsyncGenerator[bytes]:
-        """Start Falcon synthesis and return the audio as an async generator.
+    ) -> FalconAudio:
+        """Start Falcon synthesis and return the audio as an async iterator.
 
         The first chunk is fetched before returning, so authentication and
         validation errors are raised here and not in the middle of playback.
@@ -269,34 +333,74 @@ class MurfApi:
             "pitch": pitch,
             "volume_offset": volume,
         }
-        stream: AsyncIterator[bytes] = self._speech.text_to_speech.stream(
-            text=text,
-            voice_id=voice_id,
-            model=FALCON_MODEL_ID,
-            format=audio_format.upper(),
-            channel_type="MONO",
+        kwargs: dict[str, Any] = {
+            "text": text,
+            "voice_id": voice_id,
+            "model": FALCON_MODEL_ID,
+            "format": audio_format.upper(),
+            "channel_type": "MONO",
             # The SDK would serialise None as JSON null.
             **{key: value for key, value in optional.items() if value is not None},
-        )
+        }
+
+        # Queue our own parallel requests instead of running into Murf's limit.
         try:
-            first_chunk = await anext(stream)
-        except StopAsyncIteration as err:
-            raise MurfRequestError("Murf returned no audio") from err
-        except Exception as err:
-            await _aclose(stream)
-            raise translate_error(err) from err
+            async with asyncio.timeout(FALCON_SLOT_TIMEOUT):
+                await self._falcon_slots.acquire()
+        except TimeoutError as err:
+            raise MurfRateLimitError("Too many Murf requests at the same time") from err
+        self._falcon_active += 1
+        LOGGER.debug("Falcon requests in progress: %d", self._falcon_active)
 
-        async def _audio() -> AsyncGenerator[bytes]:
-            try:
-                yield first_chunk
-                async for chunk in stream:
-                    yield chunk
-            except (ApiError, httpx.HTTPError) as err:
-                raise translate_error(err) from err
-            finally:
-                await _aclose(stream)
+        def _release() -> None:
+            self._falcon_active -= 1
+            self._falcon_slots.release()
 
-        return _audio()
+        try:
+            stream, first_chunk = await self._async_start_falcon(kwargs)
+        except BaseException:
+            _release()
+            raise
+        return FalconAudio(first_chunk, stream, _release)
+
+    async def _async_start_falcon(
+        self, kwargs: dict[str, Any]
+    ) -> tuple[AsyncIterator[bytes], bytes]:
+        """Open the stream, retrying on Murf's concurrency limit (HTTP 429).
+
+        The SDK retries 429 for normal requests but not for streams.
+        """
+        last_error: MurfError | None = None
+        for region, client in self._falcon_endpoints:
+            for attempt in range(FALCON_RETRIES):
+                stream: AsyncIterator[bytes] = client.text_to_speech.stream(**kwargs)
+                try:
+                    return stream, await anext(stream)
+                except StopAsyncIteration as err:
+                    raise MurfRequestError("Murf returned no audio") from err
+                except Exception as err:
+                    await _aclose(stream)
+                    error = translate_error(err)
+                    if not isinstance(error, MurfRateLimitError):
+                        raise error from err
+                    last_error = error
+                if attempt + 1 < FALCON_RETRIES:
+                    delay = min(
+                        last_error.retry_after or 0.5 * 2**attempt,
+                        FALCON_MAX_RETRY_DELAY,
+                    )
+                    LOGGER.debug(
+                        "Murf concurrency limit in %s, retry %d in %.1f s",
+                        region,
+                        attempt + 1,
+                        delay,
+                    )
+                    await _async_sleep(delay)
+            LOGGER.warning(
+                "Murf concurrency limit reached in region %s: %s", region, last_error
+            )
+        assert last_error is not None
+        raise last_error
 
     # ---- Gen3 (synthesis) ---------------------------------------------
 
@@ -454,6 +558,73 @@ async def _run_stt_session(
     if error_message and not finals:
         raise MurfRequestError(error_message)
     return " ".join(finals)
+
+
+class FalconAudio:
+    """Falcon audio that gives its concurrency slot back reliably.
+
+    A plain async generator only runs its ``finally`` block once iteration
+    has started, so a stream that is closed or dropped unread would keep its
+    slot forever. This iterator releases it on exhaustion, on error, on
+    ``aclose()`` and, as a last resort, when it is garbage collected.
+    """
+
+    def __init__(
+        self,
+        first_chunk: bytes,
+        stream: AsyncIterator[bytes],
+        release: Callable[[], None],
+    ) -> None:
+        """Wrap an open stream whose first chunk has already been read."""
+        self._first: bytes | None = first_chunk
+        self._stream = stream
+        self._release = release
+        self._done = False
+        self._loop = asyncio.get_running_loop()
+
+    def __aiter__(self) -> FalconAudio:
+        """Return the iterator itself."""
+        return self
+
+    async def __anext__(self) -> bytes:
+        """Return the next chunk of audio."""
+        if self._first is not None:
+            chunk, self._first = self._first, None
+            return chunk
+        if self._done:
+            raise StopAsyncIteration
+        try:
+            return await anext(self._stream)
+        except StopAsyncIteration:
+            await self.aclose()
+            raise
+        except (ApiError, httpx.HTTPError) as err:
+            await self.aclose()
+            raise translate_error(err) from err
+        except BaseException:
+            await self.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        """Close the HTTP stream and free the slot (idempotent)."""
+        if self._done:
+            return
+        self._done = True
+        self._release()
+        await _aclose(self._stream)
+
+    def __del__(self) -> None:
+        """Free the slot if the audio was dropped without closing it."""
+        if self._done:
+            return
+        self._done = True
+        if not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self._release)
+
+
+async def _async_sleep(delay: float) -> None:
+    """Wait between retries (separate function so tests can skip the wait)."""
+    await asyncio.sleep(delay)
 
 
 async def _aclose(stream: AsyncIterator[bytes]) -> None:

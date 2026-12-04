@@ -131,6 +131,9 @@
     "cannot_connect": {
       "message": "Murf could not be reached: {error}"
     },
+    "rate_limited": {
+      "message": "Murf's limit for simultaneous requests is reached (Free and Pay-as-you-go: 2 per region, 5 in US East). Try again in a moment or choose another region: {error}"
+    },
     "quota_exceeded": {
       "message": "The Murf account has no balance left or the plan does not allow this request: {error}"
     },

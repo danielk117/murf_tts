@@ -10,5 +10,5 @@
   "issue_tracker": "https://github.com/your-github-user/murf_tts/issues",
   "loggers": ["murf"],
   "requirements": ["murf==2.4.2"],
-  "version": "2.0.0"
+  "version": "2.0.1"
 }

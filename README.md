@@ -25,7 +25,7 @@ Each TTS entity offers **all voices** of its model. In a voice assistant you pic
 ## Requirements
 
 - Home Assistant 2026.2 or newer
-- A Murf API key from the [Murf API dashboard](https://murf.ai/api/dashboard). The API is billed separately from Murf Studio (Free trail: No credit card required and $10 free, every month).
+- A Murf API key from the [Murf API dashboard](https://murf.ai/api/dashboard). The API is billed separately from Murf Studio.
 
 ## Installation
 
@@ -64,6 +64,10 @@ data:
 ```
 
 Styles depend on voice and model. Gen3 voices have many (`Promo`, `Calm`, `Narration` …), Falcon 2.1 voices mostly `Conversational`. An unknown style is rejected with a list of the available ones.
+
+## Murf limits
+
+Murf limits simultaneous requests per plan. On Free and Pay-as-you-go, Falcon 2.1 allows **2 at a time per region (5 in US East)**; a slot stays busy until the audio is finished. The integration queues its own parallel Falcon requests, retries briefly when Murf answers "Concurrency limit reached" (HTTP 429), and with region **Global** falls back to US East. If you often see the limit (several speakers announcing at once), choose region **US East** or ask Murf for a higher limit. Gen3 allows 5 simultaneous requests.
 
 ## Speech-to-text
 
